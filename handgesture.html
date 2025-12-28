@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Interactive 3D Hand-Tracked Particles</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: 'Courier New', Courier, monospace; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        #video-input { position: absolute; top: 10px; left: 10px; width: 160px; height: 120px; z-index: 2; border: 2px solid #00ffcc; border-radius: 8px; transform: scaleX(-1); opacity: 0.7; }
+        #ui { position: absolute; top: 20px; right: 20px; color: #00ffcc; z-index: 2; pointer-events: none; text-align: right; }
+        h1 { margin: 0; font-size: 1.2rem; text-transform: uppercase; letter-spacing: 2px; }
+        p { font-size: 0.8rem; opacity: 0.8; }
+        .gesture-box { margin-top: 10px; padding: 10px; border: 1px solid #333; background: rgba(0,0,0,0.5); border-radius: 4px; }
+        .active-mode { color: #fff; font-weight: bold; text-shadow: 0 0 10px #00ffcc; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>Particle Engine</h1>
+        <div class="gesture-box">
+            <p id="status">Loading AI Model...</p>
+            <p>👆 1 Finger: Sphere</p>
+            <p>✌️ 2 Fingers: Heart</p>
+            <p>🤟 3 Fingers: Saturn</p>
+            <p>🖖 4 Fingers: Flower</p>
+            <p>🖐 5 Fingers: Fireworks</p>
+            <p>👌 Pinch: Scale Size</p>
+        </div>
+    </div>
+
+    <video id="video-input"></video>
+    <div id="canvas-container"></div>
+
+<script>
+    // --- CONFIGURATION ---
+    const PARTICLE_COUNT = 15000;
+    const PARTICLE_SIZE = 0.15;
+    const CANVAS_CONTAINER = document.getElementById('canvas-container');
+    const STATUS_TEXT = document.getElementById('status');
+    
+    // --- THREE.JS SETUP ---
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.z = 30;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    CANVAS_CONTAINER.appendChild(renderer.domElement);
+
+    // --- PARTICLE SYSTEM ---
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+    const targetPositions = new Float32Array(PARTICLE_COUNT * 3); // Where particles want to go
+    
+    // Initialize random positions
+    for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
+        positions[i] = (Math.random() - 0.5) * 50;
+        targetPositions[i] = positions[i];
+        colors[i] = 1;
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.PointsMaterial({
+        size: PARTICLE_SIZE,
+        vertexColors: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.8
+    });
+
+    const particles = new THREE.Points(geometry, material);
+    scene.add(particles);
+
+    // --- SHAPE GENERATORS (MATH) ---
+    // Helper to map sphere coordinates
+    function getSpherePoint() {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = 2 * Math.PI * u;
+        const phi = Math.acos(2 * v - 1);
+        const r = 10;
+        return {
+            x: r * Math.sin(phi) * Math.cos(theta),
+            y: r * Math.sin(phi) * Math.sin(theta),
+            z: r * Math.cos(phi)
+        };
+    }
+
+    const shapes = {
+        sphere: () => {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const p = getSpherePoint();
+                targetPositions[i * 3] = p.x;
+                targetPositions[i * 3 + 1] = p.y;
+                targetPositions[i * 3 + 2] = p.z;
+            }
+        },
+        heart: () => {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // Heart Surface parametric
+                // x = 16sin^3(t)
+                // y = 13cos(t) - 5cos(2t) - 2cos(3t) - cos(4t)
+                // z = varied to give depth
+                const t = Math.random() * Math.PI * 2;
+                const r = Math.random(); // volume filler
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+                const z = (Math.random() - 0.5) * 10; 
+                
+                // Scale down slightly
+                targetPositions[i * 3] = x * 0.5;
+                targetPositions[i * 3 + 1] = y * 0.5;
+                targetPositions[i * 3 + 2] = z;
+            }
+        },
+        saturn: () => {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const isRing = Math.random() > 0.6; // 40% planet, 60% rings
+                if (!isRing) {
+                    // Planet Body
+                    const p = getSpherePoint();
+                    targetPositions[i * 3] = p.x * 0.6;
+                    targetPositions[i * 3 + 1] = p.y * 0.6;
+                    targetPositions[i * 3 + 2] = p.z * 0.6;
+                } else {
+                    // Rings
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = 10 + Math.random() * 8; // Ring range
+                    targetPositions[i * 3] = Math.cos(angle) * radius;
+                    targetPositions[i * 3 + 1] = (Math.random() - 0.5) * 0.5; // Flatten y
+                    targetPositions[i * 3 + 2] = Math.sin(angle) * radius;
+                    
+                    // Tilt the ring
+                    const y = targetPositions[i * 3 + 1];
+                    const z = targetPositions[i * 3 + 2];
+                    const tilt = 0.4; // radians
+                    targetPositions[i * 3 + 1] = y * Math.cos(tilt) - z * Math.sin(tilt);
+                    targetPositions[i * 3 + 2] = y * Math.sin(tilt) + z * Math.cos(tilt);
+                }
+            }
+        },
+        flower: () => {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // Rose curve: r = cos(k * theta)
+                const k = 4; // petals
+                const theta = Math.random() * Math.PI * 2;
+                const phi = (Math.random() - 0.5) * Math.PI; // simple depth
+                const r = 12 * Math.cos(k * theta);
+                
+                targetPositions[i * 3] = r * Math.cos(theta);
+                targetPositions[i * 3 + 1] = r * Math.sin(theta);
+                targetPositions[i * 3 + 2] = (Math.random() - 0.5) * 5; // Thickness
+            }
+        },
+        fireworks: () => {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // Explosion
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const phi = Math.acos(2 * v - 1);
+                // Vary radius heavily
+                const r = 5 + Math.random() * 25; 
+                
+                targetPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                targetPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+                targetPositions[i * 3 + 2] = r * Math.cos(phi);
+            }
+        }
+    };
+
+    // Set initial shape
+    shapes.sphere();
+
+    // --- INTERACTION STATE ---
+    let currentScale = 1;
+    let targetScale = 1;
+    let baseColorHue = 0.5; // Cyan/Blueish default
+
+    // --- MEDIAPIPE HANDS SETUP ---
+    const videoElement = document.getElementById('video-input');
+    
+    function onResults(results) {
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // 1. Detect Gesture (Finger Counting)
+            // Thumb is diff: check x diff compared to wrist roughly, or IP joint
+            // Simple logic: Is tip higher (lower y value) than PIP joint?
+            const isFingerUp = (tipIdx, pipIdx) => landmarks[tipIdx].y < landmarks[pipIdx].y;
+            
+            let fingersUp = 0;
+            if (landmarks[8].y < landmarks[6].y) fingersUp++; // Index
+            if (landmarks[12].y < landmarks[10].y) fingersUp++; // Middle
+            if (landmarks[16].y < landmarks[14].y) fingersUp++; // Ring
+            if (landmarks[20].y < landmarks[18].y) fingersUp++; // Pinky
+            // Thumb logic (check x relative to Index MCP for simplicity or just general extension)
+            // We'll approximate thumb up by checking if tip is far from wrist
+            if (Math.abs(landmarks[4].x - landmarks[0].x) > 0.1) fingersUp++; 
+
+            // Trigger Shapes based on count
+            if (fingersUp === 1) { shapes.sphere(); STATUS_TEXT.innerText = "Mode: Sphere"; }
+            if (fingersUp === 2) { shapes.heart(); STATUS_TEXT.innerText = "Mode: Heart"; }
+            if (fingersUp === 3) { shapes.saturn(); STATUS_TEXT.innerText = "Mode: Saturn"; }
+            if (fingersUp === 4) { shapes.flower(); STATUS_TEXT.innerText = "Mode: Flower"; }
+            if (fingersUp === 5) { shapes.fireworks(); STATUS_TEXT.innerText = "Mode: Fireworks"; }
+
+            // 2. Detect Pinch (Thumb Tip to Index Tip distance)
+            const dx = landmarks[4].x - landmarks[8].x;
+            const dy = landmarks[4].y - landmarks[8].y;
+            const distance = Math.sqrt(dx*dx + dy*dy);
+            
+            // Normalize distance: <0.05 is closed, >0.2 is open
+            // Map to scale 0.5 to
